@@ -2,8 +2,9 @@
   "blocked_rooms": [],
   "blocked_floors": [],
   "evacuate_rooms": [],
-  "evacuate_floors": [],
+  "evacuate_floors": [4],
   "cleaners": 2,
   "pause_cleaning": false,
-  "release_at": null
+  "release_at": null,
+  "hold_replies_minutes": 20
 }

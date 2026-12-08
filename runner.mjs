@@ -32,7 +32,8 @@ const REPAIR_TIME = 45;
 const LOOKAHEAD = 120;    // plan cleaning for guests arriving in the next 2 hours
 const CLAUDE_WAIT = 12000; // real ms to wait for Claude before using the rules
 const DEFAULT_OVERRIDES = { blocked_rooms: [], blocked_floors: [], evacuate_rooms: [],
-  evacuate_floors: [], cleaners: 2, pause_cleaning: false, release_at: null };
+  evacuate_floors: [], cleaners: 2, pause_cleaning: false, release_at: null,
+  hold_replies_minutes: 0 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -148,6 +149,13 @@ class Runner {
         await sleep(2000);
       }
     }
+    // Catch up on everything that already happened today (e.g. after a restart)
+    // without re-replying to old messages or re-sending old repairs.
+    this.catchingUp = true;
+    await this.pollEvents();
+    this.catchingUp = false;
+    await this.refreshRooms();
+    this.dropGoneGuests();
     this.log("START", `Claude reader: ${this.claude ? "on" : "off (keyword rules)"}; ` +
       `log file logs/${path.basename(this.logPath)}`);
     let lastStatus = Date.now();
@@ -453,6 +461,7 @@ class Runner {
   submitMessage(d) {
     const mid = d.message_id;
     if (this.replied.has(mid)) return;
+
     const b = this.bookings.get(d.booking_id) || {};
     this.log("MESSAGE", `${mid} from ${d.booking_id} (room ${b.room ?? "-"}): ${JSON.stringify(d.text)}`);
     const context = { booking_id: d.booking_id, room: b.room ?? null, status: b._status ?? null,
@@ -460,7 +469,7 @@ class Runner {
     const promise = this.claude && this.claudeFailures < 3
       ? this.claude.readMessage(d.text || "", context)
       : Promise.resolve(ruleMessage(d.text || ""));
-    this.pendingMsgs.push({ d, tracker: track(promise) });
+    this.pendingMsgs.push({ d, tracker: track(promise), at: this.now });
   }
 
   async collectReadings() {
@@ -492,8 +501,14 @@ class Runner {
       } else {
         this.log("WARN", `Claude slow for ${p.d.message_id}, using rules`);
       }
+      result = result || ruleMessage(p.d.text || "");
+      const hold = Number(this.overrides.hold_replies_minutes || 0);
+      if (hold > 0 && !result.topics.includes("safety") && this.now - p.at < hold) {
+        p.tracker = { done: true, value: result, error: null, started: p.tracker.started };
+        continue; // waiting for a person to answer by hand first
+      }
       this.pendingMsgs.splice(this.pendingMsgs.indexOf(p), 1);
-      await this.actOnMessage(p.d, result || ruleMessage(p.d.text || ""));
+      await this.actOnMessage(p.d, result);
     }
 
     for (const r of [...this.replyRetry]) {
@@ -509,11 +524,12 @@ class Runner {
 
   async actOnMessage(d, result) {
     const room = this.bookings.get(d.booking_id)?.room;
+    const accepted = await this.sendReply(d, result);
+    if (!accepted) return; // already answered (by hand, or before a restart)
     if (result.needsRepair) {
       if (room) this.requestRepair(Number(room), result.topics.includes("safety"), d.message_id);
       else this.log("WARN", `${d.message_id} needs a repair but ${d.booking_id} has no room`);
     }
-    await this.sendReply(d, result);
   }
 
   async sendReply(d, result) {
@@ -526,14 +542,17 @@ class Runner {
       if (result.escalate) this.count("escalated");
       this.log("REPLY", `${mid} topics=${result.topics.join(",")} escalate=${result.escalate} ` +
         `(${result.source}): ${result.reply}`, { body });
+      return true;
     } else if (typeof answer._error === "number" && answer._error < 500) {
       this.replied.add(mid); // refused (e.g. already answered): never send twice
       this.log("WARN", `reply ${mid} refused: ${JSON.stringify(answer)}`);
+      return false;
     } else {
       this.setBackoff("reply", mid, 2);
       this.replyRetry.push({ d, result });
       this.log("WARN", `reply ${mid} failed, will retry: ${JSON.stringify(answer)}`);
     }
+    return false;
   }
 
   // ---------------------------------------------------------------- choosing rooms

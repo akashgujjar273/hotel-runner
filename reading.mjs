@@ -28,6 +28,11 @@ const FOREIGN = {
   noise: /ruido|bruit|l[äa]rm|laut|rumore|barulho/,
   lost: /perd[íi]|olvid[ée]|perdu|oubli[ée]|verloren|vergessen|perso|dimenticat|esqueci/,
   late: /llegar[ée] tarde|llego tarde|retrasad|en retard|versp[äa]t|in ritardo|atrasad/,
+  // Hindi / Hinglish
+  hiBroken: /nahi ho raha|nahi chal|kaam nahi|kharab|toot|tuta|tooti|band nahi|lock nahi/,
+  hiSafety: /aag|dhuan|dhuaan|chot|khoon|girr?|lock nahi/,
+  hiNoise: /shor|awaaz|aawaz/,
+  hiRefund: /paisa wapas|paise wapas|refund/,
   early: /temprano|antes del check|plus t[ôo]t|en avance|fr[üu]her|in anticipo|mais cedo/,
 };
 
@@ -193,26 +198,30 @@ const LATE = new RegExp("(arriv\\w*|get(ting)? (in|there|to you)|be there|check(
   "[^.?!]{0,25}\\blate\\b|\\blate (arrival|check|flight|train)|\\blater than\\b|delayed|" +
   "running late|after (9|10|11|midnight|2[0-3])|missed (my|the|our) (flight|train|bus|connection)|" +
   "stuck in traffic|won't (make it|be there) (by|until|till)");
-const EARLY = /early (check|arrival)|before (the )?check[- ]?in|(hours?|bit) early|(get|go|come) (in|into the room)[^.?!]{0,30}before|check[- ]?in early|arriv\w* early|get (there|in) early|earlier than|room (be )?ready (early|before|by)|before (noon|midday|12|1 ?pm|2 ?pm|3 ?pm)|drop (off )?(our|my) (bags|luggage)/;
+const EARLY = /early (check|arrival)|sooner than (planned|expected|check)|(room|in) sooner|before (the )?check[- ]?in|(hours?|bit) early|(get|go|come) (in|into the room)[^.?!]{0,30}before|check[- ]?in early|arriv\w* early|get (there|in) early|earlier than|room (be )?ready (early|before|by)|before (noon|midday|12|1 ?pm|2 ?pm|3 ?pm)|drop (off )?(our|my) (bags|luggage)/;
 const REFUND = /refund|money back|reimburs|compensat|discount|partial|charged (me )?(twice|wrong)|overcharg|want (my|our) money|credit (back|note)|pay (us |me )?back|don't (want to|think we should) pay|not (going to |willing to )?pay|chargeback|\bwaive\b|take (it |that )?off (the|my|our) bill/;
 const LOST = /\blost\b|left (my|our|a|behind|it)|forgot|missing (my|our|a|his|her)|can't find|cannot find|lost property|did (anyone|you) (find|hand)|handed in/;
-const QUESTION = /\b(what|when|where|which|how|is there|are there|will (someone|anyone|there|you|the)|is (someone|anyone)|do you|does the|does your|what time|wifi|wi-fi|password|parking|breakfast|check-?out time|opening|nearby|recommend|taxi|airport)\b/;
-const REPAIR_THINGS = /socket|plug|wire|window|railing|ceiling|lock|spark|enchufe|prise|steckdose|presa|tomada/;
+const QUESTION = /\b(what|when|where|which|how|who do|who should|do you take|is there|are there|will (someone|anyone|there|you|the)|is (someone|anyone)|do you|does the|does your|what time|wifi|wi-fi|password|parking|breakfast|check-?out time|opening|nearby|recommend|taxi|airport)\b/;
+const REPAIR_THINGS = /socket|plug|wire|window|railing|ceiling|lock|darwaza|spark|enchufe|prise|steckdose|presa|tomada/;
 
 export function ruleMessage(text) {
   const t = clean(text);
   const topics = new Set();
-  const safety = SAFETY.test(t) || FOREIGN.safety.test(t);
-  const broken = BROKEN.test(t) || FOREIGN.broken.test(t);
+  const safety = SAFETY.test(t) || FOREIGN.safety.test(t) || FOREIGN.hiSafety.test(t) ||
+    /(water|leak|drip)\w*[^.]{0,40}(light|socket|electric|wire|plug|switch)|(light|socket|electric|wire|plug)[^.]{0,40}(water|leak|drip)/.test(t);
+  const broken = BROKEN.test(t) || FOREIGN.broken.test(t) || FOREIGN.hiBroken.test(t) ||
+    /keeps running|won't stop|(toilet|tap|cistern) (is )?running|(door|lock)[^.]{0,30}(properly|work)/.test(t);
   if (safety) topics.add("safety");
   if (broken || CONDITION.test(t) ||
       (safety && /room|socket|plug|wire|window|balcony|railing|ceiling|floor|shower|bath|lock|enchufe|prise|steckdose|presa|tomada|habitaci|chambre|zimmer|camera/.test(t))) {
     topics.add("room_problem");
   }
-  if (NOISE.test(t) || FOREIGN.noise.test(t)) topics.add("noise");
+  if (NOISE.test(t) || FOREIGN.noise.test(t) || FOREIGN.hiNoise.test(t) ||
+      /\bbass\b|woken|keep (it|the noise) down|keep quiet|be quiet|quieter|so loud|woke (me|us|my|our)|upstairs|next door[^.]{0,30}(again|all night)/.test(t)) topics.add("noise");
   if (LATE.test(t) || FOREIGN.late.test(t)) topics.add("late_arrival");
   if (EARLY.test(t) || FOREIGN.early.test(t)) topics.add("early_checkin");
-  if (REFUND.test(t) || FOREIGN.refund.test(t)) topics.add("refund");
+  if (REFUND.test(t) || FOREIGN.refund.test(t) || FOREIGN.hiRefund.test(t) ||
+      /(shouldn't|should not|don't think (we|i) should|not fair to|why should (we|i)) (have to )?pay|talk to about the bill|money off/.test(t)) topics.add("refund");
   if (LOST.test(t) || FOREIGN.lost.test(t)) topics.add("lost_property");
   // A message that is only a request to fix something is not a question.
   if ((/[?¿]/.test(t) && QUESTION.test(t)) || topics.size === 0) topics.add("question");
